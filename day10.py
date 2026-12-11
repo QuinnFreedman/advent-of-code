@@ -68,6 +68,10 @@ def pretty_print_level(grid: Grid[bool], path: list[Vec2D] | None = None):
 
 
 def pretty_print_distance_field(walls: Grid[bool], distances: Grid[int]):
+    # Used as a heuristic for A-star
+    # I could also just use a simple euclidean distance, but a more accurate
+    # heuristic should mean faster solutions (less trying wrong paths)
+    # assumes each tile only connects to one goal (which is true)
     max_cost = max(distances[p] for p in distances.keys())
     for p in walls.keys():
         if walls[p]:
@@ -179,6 +183,12 @@ def a_star_all(region: Region) -> list[Direction] | None:
         def __lt__(self, other):
             return self.heuristic_cost < other.heuristic_cost
 
+    @dataclass(frozen=True)
+    class StateInfo:
+        cost: int
+        instruction: Direction | None
+        prev_state: Sequence[Vec2D] | None
+
     distance_field = precompute_optimistic_distances(region)
 
     def move_all_robots(positions: Sequence[Vec2D], delta: Vec2D) -> Sequence[Vec2D]:
@@ -198,29 +208,45 @@ def a_star_all(region: Region) -> list[Direction] | None:
     def heuristic_distance(state: Sequence[Vec2D]):
         return max(distance_field[p] for p in state)
 
-    known_paths: dict[Sequence[tuple], list[Direction]] = {}
-    known_paths[starts] = []
+    visited: dict[Sequence[Vec2D], StateInfo] = {}
+    visited[starts] = StateInfo(0, None, None)
+
+    completed_state = None
 
     queue = []
     heappush(queue, AStarHeapEntry(starts, 0))
 
-    while queue:
+    while queue and not completed_state:
         state = heappop(queue)
-        steps = known_paths[state.positions]
-        cost = len(steps) + 1
+        state_info = visited[state.positions]
         for direction, delta in DIRECTIONS.items():
             new_state = move_all_robots(state.positions, delta)
+            new_cost = state_info.cost + 1
 
-            if new_state in known_paths and len(known_paths[new_state]) <= cost:
+            if new_state in visited and visited[new_state].cost <= new_cost:
                 continue
 
-            known_paths[new_state] = [*steps, direction]
+            visited[new_state] = StateInfo(new_cost, direction, state.positions)
 
             if all(a == b for (a, b) in zip(new_state, destinations)):
-                return known_paths[new_state]
+                completed_state = new_state
+                break
 
             h = heuristic_distance(new_state)
-            heappush(queue, AStarHeapEntry(new_state, cost + h))
+            heappush(queue, AStarHeapEntry(new_state, new_cost + h))
+
+    if not completed_state:
+        return None
+
+    move_sequence = []
+    state = completed_state
+    while state:
+        info = visited[state]
+        if info.instruction:
+            move_sequence.append(info.instruction)
+        state = info.prev_state
+
+    return list(reversed(move_sequence))
 
 
 test_regions = parse("""
@@ -267,6 +293,10 @@ def get_length(region, debug=False):
     return length
 
 
+def get_length_product_broadcast(regions):
+    return math.prod(len(a_star_all(r)) for r in regions)
+
+
 def get_length_product(regions):
     return math.prod(get_length(r) for r in regions)
 
@@ -276,12 +306,6 @@ assert get_length(test_regions[1]) == 36
 assert get_length(test_regions[2]) == 48
 assert get_length_product(test_regions) == 48384
 
-distance_field = precompute_optimistic_distances(test_regions[0])
-pretty_print_distance_field(test_regions[0].grid, distance_field)
-
-path = a_star_all(test_regions[0])
-print(path)
-print(len(path))
 assert len(a_star_all(test_regions[0])) == 21
 assert len(a_star_all(test_regions[1])) == 16
 assert len(a_star_all(test_regions[2])) == 34
@@ -297,3 +321,5 @@ if __name__ == "__main__":
         regions = parse(file_input)
         product = get_length_product(regions)
         print("Part 1:", product)
+        product = get_length_product_broadcast(regions)
+        print("Part 2:", product)
