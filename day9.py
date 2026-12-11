@@ -1,6 +1,7 @@
 from typing import Tuple, List, TypeAlias
 from enum import Enum
 from dataclasses import dataclass
+import colorsys
 
 
 @dataclass
@@ -54,6 +55,15 @@ class Grid[T]:
 
         self.data[y][x] = value
 
+    def __contains__(self, key: Vec2D | tuple[int, int]) -> bool:
+        if isinstance(key, Vec2D):
+            x = key.x
+            y = key.y
+        else:
+            x, y = key
+
+        return x >= 0 and x < self.width and y >= 0 and y < self.height
+
     def keys(self):
         for y in range(self.height):
             for x in range(self.width):
@@ -61,10 +71,47 @@ class Grid[T]:
 
 
 class Direction(Enum):
-    N = "N"
-    E = "E"
-    S = "S"
-    W = "W"
+    N = 1
+    S = 2
+    E = 3
+    W = 4
+
+    def __repr__(self):
+        return self.name
+
+    def __str__(self):
+        return PRETTY_PRINT_DIR_LOOKUP[self]
+
+    def __lt__(self, other):
+        return self.value < other.value
+
+
+@dataclass(frozen=True)
+class Cell:
+    openings: set[Direction]
+    is_empty: bool
+
+    def __repr__(self):
+        return f"Cell({tuple(sorted(self.openings))}, {self.is_empty})"
+
+    def __str__(self):
+        return PRETTY_PRINT_LOOKUP[self]
+
+    def other_direction(self, dir: Direction):
+        pair = tuple(sorted(self.openings))
+        assert len(pair) == 2
+        if dir == pair[0]:
+            return pair[1]
+        return pair[0]
+
+    def __key(self):
+        (tuple(sorted(self.openings)), self.is_empty)
+
+    def __hash__(self):
+        return hash(self.__key())
+
+    def __bool__(self):
+        return not self.is_empty
 
 
 N = Direction.N
@@ -72,17 +119,45 @@ E = Direction.E
 S = Direction.S
 W = Direction.W
 
+NS = Cell(set((N, S)), False)
+EW = Cell(set((E, W)), False)
+NW = Cell(set((N, W)), False)
+NE = Cell(set((N, E)), False)
+SW = Cell(set((S, W)), False)
+SE = Cell(set((S, E)), False)
+WALL = Cell(set(), False)
+EMPTY = Cell(set(), True)
 
-def parse(string: str) -> Grid:
+
+PRETTY_PRINT_LOOKUP = {
+    NS: "│",
+    EW: "─",
+    NW: "┘",
+    NE: "└",
+    SW: "┐",
+    SE: "┌",
+    WALL: "▒",
+    EMPTY: "･",
+}
+
+PRETTY_PRINT_DIR_LOOKUP = {
+    N: "↑",
+    S: "↓",
+    E: "→",
+    W: "←",
+}
+
+
+def parse(string: str) -> Grid[Cell]:
     lookup = {
-        "|": (N, S),
-        "-": (E, W),
-        "J": (N, W),
-        "L": (N, E),
-        "7": (S, W),
-        "F": (S, E),
-        "#": (),
-        ".": None,
+        "|": NS,
+        "-": EW,
+        "J": NW,
+        "L": NE,
+        "7": SW,
+        "F": SE,
+        "#": WALL,
+        ".": EMPTY,
     }
 
     data = [[lookup[c] for c in s] for s in string.splitlines() if s]
@@ -98,141 +173,172 @@ DIRECTIONS: dict[Direction, Vec2D] = {
 OPPOSITE: dict[Direction, Direction] = {N: S, S: N, E: W, W: E}
 
 
-def get_options(board: Grid, point: Vec2D):
+def get_options(board: Grid[Cell], point: Vec2D):
     strict = set()
     open = set()
 
     for direction, delta in DIRECTIONS.items():
         p = point + delta
-        if p.x < 0 or p.x >= board.width or p.y < 0 or p.y >= board.height:
+        if p not in board:
             continue
-        if board[p] is None:
+        if board[p].is_empty:
             open.add(direction)
-        elif OPPOSITE[direction] in board[p]:
+        elif OPPOSITE[direction] in sorted(board[p].openings):
             strict.add(direction)
             open.add(direction)
 
     all_options = [
-        (N, S),
-        (E, W),
-        (N, W),
-        (N, E),
-        (S, W),
-        (S, E),
+        NS,
+        EW,
+        NW,
+        NE,
+        SW,
+        SE,
     ]
 
     valid_options = []
     for option in all_options:
-        ds = set(option)
+        ds = option.openings
         if ds.issubset(open) and not strict.difference(ds):
             valid_options.append(option)
 
     return valid_options
 
 
-def greedy_solve(grid: Grid):
-    has_updated = True
-    while has_updated:
-        has_updated = False
+def greedy_solve(grid: Grid[Cell]):
+    changed = True
+    while changed:
+        changed = False
         for p in grid.keys():
-            if grid[p] == None:
+            if grid[p].is_empty:
                 options = get_options(grid, p)
                 if len(options) == 1:
-                    has_updated = True
+                    changed = True
                     grid[p] = options[0]
 
 
-def remove(pair, item):
-    if pair[0] == item:
-        return pair[1]
-    return pair[0]
+def get_options_lookahead(grid: Grid[Cell], colors: Grid[int], p: Vec2D, depth: int):
+    all_options = get_options(grid, p)
 
+    options_with_color = []
+    for option in all_options:
+        adjacent_colors = [
+            colors[p + DIRECTIONS[dir]] for dir in sorted(option.openings)
+        ]
+        if 0 in adjacent_colors or adjacent_colors[0] != adjacent_colors[1]:
+            options_with_color.append(option)
 
-def search(grid):
-    known = Grid.init(grid.width, grid.height, lambda p: grid[p] is not None)
-    visited_from = Grid.init(
-        grid.width,
-        grid.height,
-    )
-    tried = Grid.init(grid.width, grid.height, lambda _: set())
+    if depth == 0:
+        return options_with_color
 
-    target_length = 0
-    for p in grid.keys():
-        if grid[p] != ():
-            target_length += 1
-
-    # print("looking for path of length", target_length)
-
-    starting_pos = Vec2D(0, 0)
-    current_pos = starting_pos
-    path_length = 1
-
-    while True:
-        # debug_print(grid, current_pos)
-        # input()
-        came_from = visited_from[current_pos]
-        if known[current_pos]:
-            options = [grid[current_pos]]
-        else:
-            options = get_options(grid, current_pos)
-
-        # print("options:", [PRETTY_PRINT_LOOKUP[o] for o in options])
-
-        selected_cell = None
-        for option in options:
-            if option in tried[current_pos]:
-                # print(f"  skipping option {PRETTY_PRINT_LOOKUP[option]} -- already tried")
+    options_with_lookahead = []
+    for option in options_with_color:
+        is_viable = True
+        grid[p] = option
+        for neighbor in [p + DIRECTIONS[d] for d in sorted(option.openings)]:
+            if colors[neighbor]:
+                colors[p] = colors[neighbor]
+        for dir in DIRECTIONS.values():
+            neighbor = p + dir
+            if neighbor not in grid:
                 continue
-            selected_cell = option
-            move_direction = next(
-                dir
-                for dir in selected_cell
-                if DIRECTIONS[dir] + current_pos != visited_from[current_pos]
-            )
-            delta = DIRECTIONS[move_direction]
-            move_to = current_pos + delta
-            if move_to == starting_pos:
-                if path_length == target_length:
-                    # print(f"looped back to start with path length {path_length}. done.")
-                    # grid[current_pos] = selected_cell
-                    return
-                else:
-                    # print(f"  skipping option {PRETTY_PRINT_LOOKUP[option]} -- loops back to start")
-                    selected_cell = None
-                    continue
+            if grid[neighbor].is_empty:
+                neighbor_options = get_options_lookahead(
+                    grid, colors, neighbor, depth - 1
+                )
+                if not neighbor_options:
+                    is_viable = False
+                    break
+        grid[p] = EMPTY
+        colors[p] = 0
+        if is_viable:
+            options_with_lookahead.append(option)
+    return options_with_lookahead
 
-        # print(f"selected option: {PRETTY_PRINT_LOOKUP[selected_cell]}")
 
-        if selected_cell is not None:
-            # print(f"move: {move_direction}")
-            # print("got here from:", visited_from[current_pos])
-            grid[current_pos] = selected_cell
-            tried[current_pos].add(selected_cell)
-            visited_from[current_pos + delta] = current_pos
-            current_pos += delta
-            path_length += 1
-        else:
-            if not known[current_pos]:
-                grid[current_pos] = None
-            tried[current_pos].clear()
-            roll_back_to = visited_from[current_pos]
-            # print(f"no valid options, rolling back to {roll_back_to}")
-            visited_from[current_pos] = None
-            current_pos = roll_back_to
-            path_length -= 1
-        # input()
+def lookahead_solve(grid: Grid[Cell], colors: Grid[int], depth: int = 1):
+    made_progress_last_loop = True
+    while made_progress_last_loop:
+        made_progress_last_loop = False
+        for p in grid.keys():
+            if grid[p].is_empty:
+                options = get_options_lookahead(grid, colors, p, depth)
+                if len(options) == 1:
+                    made_progress_last_loop = True
+                    grid[p] = options[0]
+
+
+def paint_path(grid, colors, start, color):
+    for initial_dir in sorted(grid[start].openings):
+        p = start
+        came_from_dir = initial_dir
+        while True:
+            colors[p] = color
+            cell = grid[p]
+            direction_to_move = cell.other_direction(came_from_dir)
+            delta = DIRECTIONS[direction_to_move]
+            p += delta
+            came_from_dir = OPPOSITE[direction_to_move]
+            if grid[p].is_empty or colors[p] == color:
+                break
+
+
+def color_grid(grid, colors):
+    for p in colors.keys():
+        colors[p] = 0
+    color = 1
+    for p in grid.keys():
+        if not grid[p].is_empty and not colors[p]:
+            paint_path(grid, colors, p, color)
+            color += 1
+
+
+def is_solved(grid: Grid[Cell]) -> bool:
+    for p in grid.keys():
+        if grid[p].is_empty:
+            return False
+    return True
+
+
+def unsolved(grid: Grid[Cell]) -> int:
+    count = 0
+    for p in grid.keys():
+        if grid[p].is_empty:
+            count += 1
+    return count
+
+
+def solve(grid) -> bool:
+    colors = Grid.init(grid.width, grid.height, lambda _: 0)
+    solved = False
+    greedy_solve(grid)
+    for depth in range(1, 7):
+        color_grid(grid, colors)
+        lookahead_solve(grid, colors, 1)
+        # print(f"after quick solve, {unsolved(grid)} remain unsolved")
+        solved = is_solved(grid)
+        if solved:
+            break
+
+        color_grid(grid, colors)
+        lookahead_solve(grid, colors, depth)
+        # print(f"after depth {depth} solve, {unsolved(grid)} remain unsolved")
+        solved = is_solved(grid)
+        if solved:
+            break
+    return solved
 
 
 def calculate_cost(grid):
     cost_table = {
-        (N, S): 2,
-        (E, W): 3,
-        (S, E): 5,
-        (S, W): 7,
-        (N, E): 11,
-        (N, W): 13,
-        (): 0,
-        None: 0,
+        NS: 2,
+        EW: 3,
+        SE: 5,
+        SW: 7,
+        NE: 11,
+        NW: 13,
+        EMPTY: 0,
+        WALL: 0,
     }
     cost = 0
     for p in grid.keys():
@@ -240,41 +346,28 @@ def calculate_cost(grid):
     return cost
 
 
-PRETTY_PRINT_LOOKUP = {
-    (N, S): "│",
-    (E, W): "─",
-    (N, W): "┘",
-    (N, E): "└",
-    (S, W): "┐",
-    (S, E): "┌",
-    (): "▒",
-    None: "･",
-}
-
-
-def pretty_print(grid):
-    for line in grid.data:
-        print("".join(PRETTY_PRINT_LOOKUP[x] for x in line))
-
-
-def debug_print(grid, highlight):
-    for y in range(grid.height):
-        for x in range(grid.width):
-            if (x, y) == highlight.as_tuple():
-                print(f"\033[46m{PRETTY_PRINT_LOOKUP[grid[x, y]]}\033[0m", end="")
+def pretty_print(grid, colors=None):
+    if colors is None:
+        for line in grid.data:
+            print("".join(str(x) for x in line))
+    else:
+        for p in grid.keys():
+            if colors[p]:
+                h = colors[p] / 20
+                s = 0.8
+                v = 0.4
+                (r, g, b) = [int(x * 255) for x in colorsys.hsv_to_rgb(h, s, v)]
+                print(
+                    f"\033[48;2;{r};{g};{b}m{str(grid[p])}\033[0m",
+                    end="",
+                )
             else:
-                print(PRETTY_PRINT_LOOKUP[grid[x, y]], end="")
-        print()
+                print(str(grid[p]), end="")
+            if p.x == grid.width - 1:
+                print()
 
 
-micro_test = parse("""
-F-7
-|#|
-L-J
-""")
-assert calculate_cost(micro_test) == 50104
-
-test_board = parse("""
+test_level_1 = parse("""
 ...#..
 ......
 F...F.
@@ -282,12 +375,19 @@ L..7..
 ......
 ...#..
 """)
+greedy_solve(test_level_1)
+assert calculate_cost(test_level_1) == 290521
+solve(test_level_1)
+assert calculate_cost(test_level_1) == 662985
 
-greedy_solve(test_board)
-search(test_board)
-assert calculate_cost(test_board) == 662985
+test_level_2 = parse("""
+F-7
+|#|
+L-J
+""")
+assert calculate_cost(test_level_2) == 50104
 
-large_test = parse("""
+test_level_3 = parse("""
 ..........
 .|.F..|...
 ..|....-..
@@ -299,11 +399,10 @@ L...#...-.
 ..||..-.-.
 ..........
 """)
-
-greedy_solve(large_test)
-assert calculate_cost(large_test) == 1853455
-search(large_test)
-assert calculate_cost(large_test) == 2663193
+greedy_solve(test_level_3)
+assert calculate_cost(test_level_3) == 1853455
+solve(test_level_3)
+assert calculate_cost(test_level_3) == 2663193
 
 if __name__ == "__main__":
     import sys
@@ -315,6 +414,8 @@ if __name__ == "__main__":
         grid = parse(file_input)
         greedy_solve(grid)
         print("Part 1:", calculate_cost(grid))
-        search(grid)
-        print("Part 2", calculate_cost(grid))
-        pretty_print(grid)
+        solved = solve(grid)
+        if solved:
+            print("Part 2", calculate_cost(grid))
+        else:
+            print("Failed to solve")
