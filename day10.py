@@ -1,7 +1,9 @@
+from typing import Iterable, Sequence
 import heapq
 from dataclasses import dataclass
 from heapq import heappush, heappop
 import math
+import colorsys
 
 from grid_utils import *
 
@@ -51,7 +53,7 @@ def parse(input_text: str) -> list[Region]:
     return regions
 
 
-def pretty_print(grid: Grid[bool], path: list[Vec2D] | None = None):
+def pretty_print_level(grid: Grid[bool], path: list[Vec2D] | None = None):
     path_points = set(path or [])
     for p in grid.keys():
         if p in path_points:
@@ -65,16 +67,34 @@ def pretty_print(grid: Grid[bool], path: list[Vec2D] | None = None):
             print()
 
 
-@dataclass
-class AStarHeapEntry:
-    point: Vec2D
-    heuristic_cost: float
-
-    def __lt__(self, other):
-        return self.heuristic_cost < other.heuristic_cost
+def pretty_print_distance_field(walls: Grid[bool], distances: Grid[int]):
+    max_cost = max(distances[p] for p in distances.keys())
+    for p in walls.keys():
+        if walls[p]:
+            print("▒▒", end="")
+        else:
+            text = str(distances[p]).rjust(2)[-2:]
+            h = distances[p] / max_cost
+            s = 0.8
+            v = 0.4
+            (r, g, b) = [int(x * 255) for x in colorsys.hsv_to_rgb(h, s, v)]
+            print(
+                f"\033[48;2;{r};{g};{b}m{text}\033[0m",
+                end="",
+            )
+        if p.x == walls.width - 1:
+            print()
 
 
 def a_star(grid: Grid[bool], start: Vec2D, end: Vec2D) -> list[Vec2D] | None:
+    @dataclass(frozen=True)
+    class AStarHeapEntry:
+        point: Vec2D
+        heuristic_cost: float
+
+        def __lt__(self, other):
+            return self.heuristic_cost < other.heuristic_cost
+
     visited: Grid[tuple[int, Direction | None] | None] = Grid.init(
         grid.width, grid.height, lambda _: None
     )
@@ -126,6 +146,83 @@ def a_star(grid: Grid[bool], start: Vec2D, end: Vec2D) -> list[Vec2D] | None:
     return list(reversed(path))
 
 
+def precompute_optimistic_distances(region: Region) -> Grid[int]:
+    distances = Grid.init(region.grid.width, region.grid.height, lambda _: -1)
+
+    for _, end in region.starts_and_ends:
+        queue = [end]
+        distances[end] = 0
+
+        while queue:
+            p = queue.pop()
+            for delta in DIRECTIONS.values():
+                neighbor = p + delta
+                if neighbor not in region.grid or region.grid[neighbor]:
+                    continue
+
+                cost = distances[p] + 1
+                if distances[neighbor] != -1 and distances[neighbor] <= cost:
+                    continue
+
+                distances[neighbor] = cost
+                queue.append(neighbor)
+
+    return distances
+
+
+def a_star_all(region: Region) -> list[Direction] | None:
+    @dataclass(frozen=True)
+    class AStarHeapEntry:
+        positions: Sequence[Vec2D]
+        heuristic_cost: float
+
+        def __lt__(self, other):
+            return self.heuristic_cost < other.heuristic_cost
+
+    distance_field = precompute_optimistic_distances(region)
+
+    def move_all_robots(positions: Sequence[Vec2D], delta: Vec2D) -> Sequence[Vec2D]:
+        new_positions = []
+        for p in positions:
+            new = p + delta
+            if new in region.grid and not region.grid[new]:
+                new_positions.append(new)
+            else:
+                new_positions.append(p)
+
+        return tuple(new_positions)
+
+    starts = tuple(x[0] for x in region.starts_and_ends)
+    destinations = [x[1] for x in region.starts_and_ends]
+
+    def heuristic_distance(state: Sequence[Vec2D]):
+        return max(distance_field[p] for p in state)
+
+    known_paths: dict[Sequence[tuple], list[Direction]] = {}
+    known_paths[starts] = []
+
+    queue = []
+    heappush(queue, AStarHeapEntry(starts, 0))
+
+    while queue:
+        state = heappop(queue)
+        steps = known_paths[state.positions]
+        cost = len(steps) + 1
+        for direction, delta in DIRECTIONS.items():
+            new_state = move_all_robots(state.positions, delta)
+
+            if new_state in known_paths and len(known_paths[new_state]) <= cost:
+                continue
+
+            known_paths[new_state] = [*steps, direction]
+
+            if all(a == b for (a, b) in zip(new_state, destinations)):
+                return known_paths[new_state]
+
+            h = heuristic_distance(new_state)
+            heappush(queue, AStarHeapEntry(new_state, cost + h))
+
+
 test_regions = parse("""
 ###################
 #@#...#@....#@....#
@@ -165,7 +262,7 @@ def get_length(region, debug=False):
             all_paths.extend(path)
 
     if debug:
-        pretty_print(region.grid, all_paths)
+        pretty_print_level(region.grid, all_paths)
 
     return length
 
@@ -178,6 +275,16 @@ assert get_length(test_regions[0]) == 28
 assert get_length(test_regions[1]) == 36
 assert get_length(test_regions[2]) == 48
 assert get_length_product(test_regions) == 48384
+
+distance_field = precompute_optimistic_distances(test_regions[0])
+pretty_print_distance_field(test_regions[0].grid, distance_field)
+
+path = a_star_all(test_regions[0])
+print(path)
+print(len(path))
+assert len(a_star_all(test_regions[0])) == 21
+assert len(a_star_all(test_regions[1])) == 16
+assert len(a_star_all(test_regions[2])) == 34
 
 
 if __name__ == "__main__":
