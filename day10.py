@@ -153,8 +153,40 @@ test_regions = parse("""
 #.#....S#.....#S#...#..S#
 #########################""")
 
-pretty_print(test_regions[0].grid)
 
-path = a_star(test_regions[0].grid, *test_regions[0].starts_and_ends[0])
+def get_length(region, debug=False):
+    all_paths = []
+    length = 0
+    for start, end in region.starts_and_ends:
+        path = a_star(region.grid, start, end)
+        assert path is not None
+        length += len(path) - 1
+        if debug:
+            all_paths.extend(path)
 
-pretty_print(test_regions[0].grid, path)
+    if debug:
+        pretty_print(region.grid, all_paths)
+
+    return length
+
+
+def get_length_product(regions):
+    return math.prod(get_length(r) for r in regions)
+
+
+assert get_length(test_regions[0]) == 28
+assert get_length(test_regions[1]) == 36
+assert get_length(test_regions[2]) == 48
+assert get_length_product(test_regions) == 48384
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) > 1:
+        with open(sys.argv[1]) as f:
+            file_input = f.read()
+
+        regions = parse(file_input)
+        product = get_length_product(regions)
+        print("Part 1:", product)
