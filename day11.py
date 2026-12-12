@@ -4,52 +4,48 @@ from enum import Enum
 from dataclasses import dataclass
 
 
-def PLUS(acc, x):
-    return acc + x
+class Operation(Enum):
+    PLUS = 0
+    MINUS = 1
+
+    def __str__(self):
+        symbols = {Operation.PLUS: "+", Operation.MINUS: "-"}
+        return symbols[self]
 
 
-def MINUS(acc, x):
-    return x - acc
+class Inequality(Enum):
+    GT = 0
+    LT = 1
 
-
-def GT(acc, x):
-    return acc > x
-
-
-def LT(acc, x):
-    return acc < x
-
-
-def pprint_func(func):
-    if func == PLUS:
-        return "+"
-    if func == MINUS:
-        return "+"
-    if func == GT:
-        return ">"
-    if func == LT:
-        return "<"
-    return str(func)
+    def __str__(self):
+        symbols = {Inequality.GT: ">", Inequality.LT: "<"}
+        return symbols[self]
 
 
 @dataclass(frozen=True)
 class Statement:
     operand: int
-    operation: Callable[[int, int], int]
-    condition: (Callable[[int, int], bool], int)
+    operation: Operation
+    condition: (Inequality, int)
 
     def compute(self, acc: int) -> int:
         if self.condition:
-            (predicate, value) = self.condition
-            if not predicate(acc, value):
+            (ineq, value) = self.condition
+            condition_met = (ineq == Inequality.GT and acc > value) or (
+                ineq == Inequality.LT and acc < value
+            )
+            if not condition_met:
                 return acc
 
-        return self.operation(acc, self.operand)
+        if self.operation == Operation.PLUS:
+            return acc + self.operand
+        else:
+            return self.operand - acc
 
     def __str__(self):
-        string = f"{self.operand} {pprint_func(self.operation)} x"
+        string = f"{self.operand} {str(self.operation)} x"
         if self.condition:
-            string += f" if x {pprint_func(self.condition[0])} {self.condition[1]}"
+            string += f" if x {str(self.condition[0])} {self.condition[1]}"
         return string
 
 
@@ -67,24 +63,24 @@ def parse(input_text: str) -> list[Statement]:
         match = add.fullmatch(line)
         if match:
             [num] = match.groups()
-            program.append(Statement(int(num), PLUS, None))
+            program.append(Statement(int(num), Operation.PLUS, None))
             continue
         match = sub.fullmatch(line)
         if match:
             [num] = match.groups()
-            program.append(Statement(int(num), MINUS, None))
+            program.append(Statement(int(num), Operation.MINUS, None))
             continue
         match = cond_add.fullmatch(line)
         if match:
             [num, symbol, other] = match.groups()
-            pred = GT if symbol == ">" else LT
-            program.append(Statement(int(num), PLUS, (pred, int(other))))
+            pred = Inequality.GT if symbol == ">" else Inequality.LT
+            program.append(Statement(int(num), Operation.PLUS, (pred, int(other))))
             continue
         match = cond_sub.fullmatch(line)
         if match:
             [num, symbol, other] = match.groups()
-            pred = GT if symbol == ">" else LT
-            program.append(Statement(int(num), MINUS, (pred, int(other))))
+            pred = Inequality.GT if symbol == ">" else Inequality.LT
+            program.append(Statement(int(num), Operation.MINUS, (pred, int(other))))
             continue
 
         raise Exception(f'Failed to match line "{line}"')
