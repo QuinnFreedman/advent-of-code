@@ -48,6 +48,18 @@ class Statement:
             string += f" if x {str(self.condition[0])} {self.condition[1]}"
         return string
 
+    def _reverse_operation(self, target: int) -> int:
+        if self.operation == Operation.PLUS:
+            return target - self.operand
+        else:
+            return self.operand - target
+
+    def reverse(self, target: int) -> list[int]:
+        candidates = [self._reverse_operation(target)]
+        if self.condition:
+            candidates.append(target)
+        return [c for c in candidates if self.compute(c) == target]
+
 
 def parse(input_text: str) -> list[Statement]:
     add = re.compile(r"acc = acc \+ (-?\d+)")
@@ -95,6 +107,18 @@ def eval_program(program: list[Statement], start: int) -> int:
     return acc
 
 
+def reverse_program(program: list[Statement], target: int) -> int:
+    possibilities = [target]
+    for i, stmt in reversed(list(enumerate(program))):
+        prev_possibilities = []
+        for x in possibilities:
+            prev_possibilities.extend(stmt.reverse(x))
+        possibilities = sorted(set(prev_possibilities))
+        print(f"after line {i}, {len(possibilities)} possibilities")
+
+    return possibilities
+
+
 test_input = parse("""
 acc = acc + 48 if acc < 460
 acc = 1538 - acc
@@ -110,6 +134,7 @@ acc = 4769 - acc if acc < 2385
 acc = acc + -359
 """)
 assert eval_program(test_input, 2026) == 3545
+assert len(reverse_program(test_input, 2026)) == 40
 
 if __name__ == "__main__":
     import sys
@@ -121,3 +146,5 @@ if __name__ == "__main__":
         program = parse(file_input)
         result = eval_program(program, 2026)
         print("Part 1:", result)
+        inputs = len(reverse_program(program, 2026))
+        print("Part 2:", inputs)
