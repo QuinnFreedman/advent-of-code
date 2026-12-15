@@ -1,52 +1,45 @@
-from typing import List
+from grid_utils import Grid, Vec2D
 
 
-def make_grid(input: str):
-    grid = []
+def make_grid(input: str) -> Grid[bool]:
+    data = []
     for row in input.split():
-        grid.append([c == "#" for c in row])
+        data.append([c == "#" for c in row])
 
-    return grid
-
-
-def get_corner_points(y, x, size):
-    return [(y, x), (y + size, x), (y + size, x + size), (y, x + size)]
+    return Grid(data)
 
 
-def get_corner_points_rotated(y, x, size):
-    squares = [get_corner_points(y, x, size)]
-    for i in range(1, size):
-        last = squares[-1]
-        squares.append(
-            [
-                (last[0][0], last[0][1] + 1),
-                (last[1][0] - 1, last[1][1]),
-                (last[2][0], last[2][1] - 1),
-                (last[3][0] + 1, last[3][1]),
-            ]
-        )
-    return squares
-
-
-def count_squares(grid: List[List[str]], with_rotations: bool = False):
+def count_squares(grid: Grid[bool]):
     count = 0
-    grid_height = len(grid)
-    grid_width = len(grid[0])
-    for y in range(0, grid_height - 1):
-        for x in range(0, grid_width - 1):
-            # print(f"y: {y}, x: {x}")
-            if grid[y][x] or with_rotations:
-                for size in range(1, min(grid_width - x, grid_height - y)):
-                    # print(f"  size: {size}")
-                    if with_rotations:
-                        squares = get_corner_points_rotated(y, x, size)
-                    else:
-                        squares = [get_corner_points(y, x, size)]
-                    for square in squares:
-                        # print(f"    square: {square}")
-                        if all(grid[i][j] for (i, j) in square):
-                            # print(f"      +1")
-                            count += 1
+    for p in grid.iter_range(0, 0, grid.width - 1, grid.height - 1):
+        if grid[p]:
+            for size in range(1, min(grid.width - p.x, grid.height - p.y)):
+                corners = [
+                    Vec2D(0, 0),
+                    Vec2D(size, 0),
+                    Vec2D(size, size),
+                    Vec2D(0, size),
+                ]
+                if all(grid[p + corner] for corner in corners):
+                    count += 1
+    return count
+
+
+def count_squares_with_rotations(grid: Grid[bool]):
+    count = 0
+    for p in grid.iter_range(0, 0, grid.width - 1, grid.height - 1):
+        if grid[p]:
+            for p2 in grid.iter_range(p.x + 1, p.y, grid.width, grid.height):
+                delta = p2 - p
+                corners = [
+                    p,
+                    p2,
+                    Vec2D(p2.x - delta.y, p2.y + delta.x),
+                    Vec2D(p.x - delta.y, p.y + delta.x),
+                ]
+                if all(c in grid and grid[c] for c in corners):
+                    count += 1
+
     return count
 
 
@@ -94,18 +87,22 @@ five_squares_rotated = "#.### .##.# ##.## .#.#. .##.#"
 full_7x7 = "####### " * 7
 
 for map in one_square_rotated:
-    assert count_squares(make_grid(map), True) == 1
+    assert count_squares_with_rotations(make_grid(map)) == 1
 
 for map in six_squares_rotated:
-    assert count_squares(make_grid(map), True) == 6
+    assert count_squares_with_rotations(make_grid(map)) == 6
 
-assert count_squares(make_grid(five_squares_rotated), True) == 5
-assert count_squares(make_grid(full_7x7), True) == 196
+assert count_squares_with_rotations(make_grid(five_squares_rotated)) == 5
+assert count_squares_with_rotations(make_grid(full_7x7)) == 196
 
 if __name__ == "__main__":
     import sys
 
-    with open(sys.argv[1]) as f:
-        string = f.read()
-    print("square count (ignoring rotations):", count_squares(make_grid(string)))
-    print("square count (with rotations):", count_squares(make_grid(string), True))
+    if len(sys.argv) > 1:
+        with open(sys.argv[1]) as f:
+            string = f.read()
+        print("square count (ignoring rotations):", count_squares(make_grid(string)))
+        print(
+            "square count (with rotations):",
+            count_squares_with_rotations(make_grid(string)),
+        )

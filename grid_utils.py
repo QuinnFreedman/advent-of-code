@@ -70,6 +70,15 @@ class Grid[T]:
             for x in range(self.width):
                 yield Vec2D(x, y)
 
+    def iter_range(self, xmin, ymin, xmax, ymax):
+        ymin = max(ymin, 0)
+        ymax = min(ymax, self.height)
+        xmin = max(xmin, 0)
+        xmax = min(xmax, self.width)
+        for y in range(ymin, ymax):
+            for x in range(xmin, xmax):
+                yield Vec2D(x, y)
+
 
 class Direction(Enum):
     N = 1
