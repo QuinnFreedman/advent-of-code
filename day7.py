@@ -1,3 +1,4 @@
+from typing import Sequence
 import re
 import numpy as np
 
@@ -39,8 +40,8 @@ def parse_input(input_str: str):
 
 
 def solve_system(
-    variables: set[str], equations: list[tuple[dict[str, int | float], tuple[int]]]
-) -> dict[str, tuple[int]]:
+    variables: set[str], equations: list[tuple[dict[str, int | float], Sequence[int]]]
+) -> dict[str, Sequence[int]]:
     order = list(variables)
     indices = dict((v, i) for i, v in enumerate(order))
 
@@ -56,9 +57,8 @@ def solve_system(
     return {name: tuple(int(round(n)) for n in x[i]) for i, name in enumerate(indices)}
 
 
-def solve(input_str: str) -> dict[str, tuple[int]]:
+def solve(input_str: str) -> dict[str, Sequence[int]]:
     equations, variables = parse_input(input_str)
-    assert "X" in variables
     return solve_system(variables, equations)
 
 
@@ -78,9 +78,10 @@ assert solve(test_input)["SHOVEL"] == (10185, 13797)
 if __name__ == "__main__":
     import sys
 
-    with open(sys.argv[1]) as f:
-        input = f.read()
+    if len(sys.argv) > 1:
+        with open(sys.argv[1]) as f:
+            input = f.read()
 
-    solution = solve(input)
-    print("SHOVEL:", solution["SHOVEL"])
-    print("X:", solution["X"])
+        solution = solve(input)
+        print("SHOVEL:", solution["SHOVEL"])
+        print("X:", solution["X"])
